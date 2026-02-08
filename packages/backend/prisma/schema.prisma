@@ -1,0 +1,188 @@
+// This is your Prisma schema file
+// Learn more: https://pris.ly/d/prisma-schema
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// User accounts
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  name              String?
+  googleId          String?   @unique
+  gmailAccessToken  String?   // Encrypted
+  gmailRefreshToken String?   // Encrypted
+  gmailTokenExpiry  DateTime?
+  gmailSyncEnabled  Boolean   @default(false)
+  lastGmailSync     DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  cards             Card[]
+  emails            EmailRecord[]
+  opportunities     Opportunity[]
+  jobs              ProcessingJob[]
+
+  @@index([email])
+  @@index([googleId])
+}
+
+// Credit cards owned by users
+model Card {
+  id          String   @id @default(cuid())
+  userId      String
+  cardType    CardType
+  lastFour    String?
+  nickname    String?
+  addedAt     DateTime @default(now())
+  isActive    Boolean  @default(true)
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@unique([userId, cardType])
+}
+
+enum CardType {
+  CAPITAL_ONE_VENTURE_X
+  AMEX_GOLD
+}
+
+// Email metadata (not storing full email content for privacy)
+model EmailRecord {
+  id                String    @id @default(cuid())
+  userId            String
+  gmailMessageId    String    // Gmail's unique message ID
+  threadId          String?
+  subject           String?
+  sender            String?
+  receivedDate      DateTime
+  snippet           String?   // First 200 chars
+  labels            String[]  // Gmail labels
+  processed         Boolean   @default(false)
+  processedAt       DateTime?
+  relevanceScore    Float?    // 0-1 score from initial triage
+  category          EmailCategory?
+
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  opportunities     Opportunity[]
+
+  @@unique([userId, gmailMessageId])
+  @@index([userId, processed])
+  @@index([userId, receivedDate])
+  @@index([category, processed])
+}
+
+enum EmailCategory {
+  FLIGHT_BOOKING
+  FLIGHT_UPDATE
+  HOTEL_BOOKING
+  DINING_RECEIPT
+  TRAVEL_BOOKING
+  SHOPPING_RECEIPT
+  OTHER
+}
+
+// Identified opportunities
+model Opportunity {
+  id              String           @id @default(cuid())
+  userId          String
+  emailRecordId   String
+  type            OpportunityType
+  status          OpportunityStatus @default(NEW)
+  priority        Priority         @default(MEDIUM)
+
+  // Opportunity details (JSON for flexibility)
+  details         Json             // Structured data specific to opportunity type
+
+  // Value estimation
+  estimatedValue  Float?           // Dollar value or points
+  currency        String?          // USD or POINTS
+
+  // User interaction
+  viewedAt        DateTime?
+  dismissedAt     DateTime?
+  actionTakenAt   DateTime?
+  userNotes       String?
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emailRecord     EmailRecord      @relation(fields: [emailRecordId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([userId, type])
+  @@index([status, priority])
+  @@index([createdAt])
+}
+
+enum OpportunityType {
+  FLIGHT_DELAY_PROTECTION
+  DINING_OPTIMIZATION
+  TRAVEL_POINTS_OPTIMIZATION
+  TRIP_CANCELLATION_PROTECTION
+  PURCHASE_PROTECTION
+  EXTENDED_WARRANTY
+}
+
+enum OpportunityStatus {
+  NEW
+  VIEWED
+  ACTION_TAKEN
+  DISMISSED
+  EXPIRED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// Job tracking for email processing
+model ProcessingJob {
+  id            String      @id @default(cuid())
+  userId        String
+  jobType       JobType
+  status        JobStatus   @default(PENDING)
+  bullJobId     String?     // Reference to Bull queue job
+
+  // Metrics
+  totalEmails   Int?
+  processedCount Int        @default(0)
+  errorCount    Int         @default(0)
+
+  startedAt     DateTime?
+  completedAt   DateTime?
+  errorMessage  String?
+
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+}
+
+enum JobType {
+  INITIAL_SYNC
+  INCREMENTAL_SYNC
+  REPROCESS_EMAILS
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
